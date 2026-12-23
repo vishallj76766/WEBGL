@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>CineSphere: 3D Movie Theater</title>
+<style>
+body{margin:0;overflow:hidden;background:#05060a;font-family:Arial,sans-serif;color:#e5e7eb}
+#panel{position:fixed;top:12px;left:12px;width:200px;background:#111827dd;border-radius:10px;padding:12px}
+#panel h3{margin:0 0 8px;font-size:15px}
+button{width:100%;margin:3px 0;padding:7px;border:0;border-radius:6px;background:#1e3a8a;color:#fff;cursor:pointer}
+#info{font-size:12px;margin-top:8px;line-height:1.5}
+</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.156.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.156.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="panel">
+<h3>CineSphere Theater</h3>
+<button id="play">Play / Pause Movie</button>
+<button id="lights">House Lights</button>
+<button id="curtain">Open / Close Curtains</button>
+<button id="front">Screen View</button>
+<button id="top">Top View</button>
+<button id="reset">Reset View</button>
+<div id="info">Click a seat to book it.<br>Booked: <b id="count">0</b> / 80<br>Amount: ₹<b id="amt">0</b></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 200);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+function box(w, h, d, color, x, y, z, parent = scene) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.85 }));
+  m.position.set(x, y, z);
+  m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+// Hall: floor, walls, stage
+box(22, 0.2, 24, 0x2a1a1f, 0, -0.1, 0);
+box(0.3, 9, 24, 0x3b2430, -11, 4.5, 0);
+box(0.3, 9, 24, 0x3b2430, 11, 4.5, 0);
+box(22, 9, 0.3, 0x1c1620, 0, 4.5, -12);
+box(18, 0.8, 2.5, 0x4a3020, 0, 0.4, -10.5);
+
+// Screen with a movie drawn on a 2D canvas
+const cv = document.createElement('canvas');
+cv.width = 640; cv.height = 300;
+const ctx = cv.getContext('2d');
+const screenTex = new THREE.CanvasTexture(cv);
+screenTex.colorSpace = THREE.SRGBColorSpace;
+const screen = new THREE.Mesh(new THREE.PlaneGeometry(13, 6), new THREE.MeshBasicMaterial({ map: screenTex }));
+screen.position.set(0, 4.5, -11.7);
+scene.add(screen);
+
+function drawMovie(t) {
+  const sky = ctx.createLinearGradient(0, 0, 0, 300);
+  sky.addColorStop(0, '#172554'); sky.addColorStop(1, '#f97316');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, 640, 300);
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath(); ctx.arc((t * 40) % 700 - 30, 90, 30, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#0f172a';
+  for (let i = 0; i < 9; i++) ctx.fillRect(i * 75, 210 - (i % 3) * 30, 60, 100);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 40px Arial'; ctx.textAlign = 'center';
+  ctx.fillText('NOW SHOWING', 320, 50);
+  screenTex.needsUpdate = true;
+}
+
+// Curtains made of vertical folds
+const curtains = [-1, 1].map(side => {
+  const g = new THREE.Group();
+  for (let i = 0; i < 8; i++) {
+    const fold = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 7.4, 12),
+      new THREE.MeshStandardMaterial({ color: 0x991b1b }));
+    fold.position.set(side * i * 0.45, 4.5, -11.3);
+    g.add(fold);
+  }
+  scene.add(g);
+  return g;
+});
+let curtainOpen = true;
+curtains[0].position.x = -7; curtains[1].position.x = 7;
+
+// Stepped seating: 8 rows x 10 seats
+const seats = [];
+for (let r = 0; r < 8; r++) {
+  const z = -4 + r * 1.8, y = r * 0.35;
+  if (r) box(17, y, 1.8, 0x24161c, 0, y / 2, z);
+  for (let c = 0; c < 10; c++) {
+    const x = (c - 4.5) * 1.35 + (c < 5 ? -0.6 : 0.6);
+    const seat = new THREE.Group();
+    const base = box(1, 0.3, 0.9, 0xb91c1c, 0, 0.45, 0, seat);
+    const back = box(1, 1, 0.2, 0xb91c1c, 0, 1.05, 0.45, seat);
+    box(0.12, 0.5, 0.9, 0x111111, -0.56, 0.6, 0, seat);
+    box(0.12, 0.5, 0.9, 0x111111, 0.56, 0.6, 0, seat);
+    seat.position.set(x, y, z);
+    seat.userData = { parts: [base, back], booked: false };
+    base.userData.seat = back.userData.seat = seat;
+    seats.push(seat);
+    scene.add(seat);
+  }
+}
+
+// Lighting
+const ambient = new THREE.AmbientLight(0xffffff, 0.9);
+scene.add(ambient);
+const lamps = [[-7, -3], [7, -3], [-7, 6], [7, 6]].map(([x, z]) => {
+  const l = new THREE.PointLight(0xffd9a0, 40, 22);
+  l.position.set(x, 8, z);
+  scene.add(l);
+  return l;
+});
+const glow = new THREE.PointLight(0x93c5fd, 30, 25);
+glow.position.set(0, 4.5, -9);
+scene.add(glow);
+const projector = new THREE.SpotLight(0xffffff, 120, 40, 0.35, 0.5, 1.5);
+projector.position.set(0, 8, 11);
+projector.target = screen;
+projector.castShadow = true;
+scene.add(projector);
+const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 3, 23, 32, 1, true),
+  new THREE.MeshBasicMaterial({ color: 0xbfdbfe, transparent: true, opacity: 0.06,
+    blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }));
+const from = new THREE.Vector3(0, 8, 11), to = screen.position.clone();
+beam.position.copy(from).add(to).multiplyScalar(0.5);
+beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), from.clone().sub(to).normalize());
+scene.add(beam);
+
+// Camera presets
+const views = { reset: [[9, 9, 13], [0, 2, -3]], front: [[0, 5, 7], [0, 4, -11]], top: [[0, 24, 6], [0, 0, 0]] };
+let goal = null;
+camera.position.set(...views.reset[0]);
+controls.target.set(...views.reset[1]);
+for (const id in views) document.getElementById(id).onclick = () => goal = views[id];
+renderer.domElement.addEventListener('wheel', () => goal = null);
+
+// Buttons
+let playing = true, houseLights = true, time = 4;
+document.getElementById('play').onclick = () => playing = !playing;
+document.getElementById('lights').onclick = () => {
+  houseLights = !houseLights;
+  ambient.intensity = houseLights ? 0.9 : 0.15;
+  lamps.forEach(l => l.intensity = houseLights ? 40 : 0);
+};
+document.getElementById('curtain').onclick = () => curtainOpen = !curtainOpen;
+
+// Seat booking with raycasting
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+let down = [0, 0];
+renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; goal = null; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+  mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(seats, true).find(h => h.object.userData.seat);
+  if (hit) toggleSeat(hit.object.userData.seat);
+});
+function toggleSeat(seat) {
+  const s = seat.userData;
+  s.booked = !s.booked;
+  s.parts.forEach(p => p.material.color.set(s.booked ? 0x16a34a : 0xb91c1c));
+  const n = seats.filter(q => q.userData.booked).length;
+  document.getElementById('count').textContent = n;
+  document.getElementById('amt').textContent = n * 200;
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const clock = new THREE.Clock();
+function animate() {
+  const dt = clock.getDelta();
+  if (playing) time += dt;
+  drawMovie(time);
+  curtains.forEach((g, i) => {
+    const x = (i ? 1 : -1) * (curtainOpen ? 7 : 0.2);
+    g.position.x = THREE.MathUtils.lerp(g.position.x, x, 0.05);
+  });
+  beam.visible = playing;
+  if (goal) {
+    camera.position.lerp(new THREE.Vector3(...goal[0]), 0.08);
+    controls.target.lerp(new THREE.Vector3(...goal[1]), 0.08);
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+animate();
+</script>
+</body>
+</html>
